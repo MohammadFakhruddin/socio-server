@@ -2,8 +2,8 @@ const express = require('express');
 const cors = require('cors');
 const app = express();
 const port = process.env.PORT || 5000;
-const { MongoClient, ServerApiVersion } = require('mongodb');
-require('dotenv').config
+const { MongoClient, ServerApiVersion, ObjectId } = require('mongodb');
+require('dotenv').config()
 
 
 app.use(cors());
@@ -18,6 +18,7 @@ async function run() {
 
         const eventCollection = client.db("eventDB").collection("events");
         const joinedEventsCollection = client.db("eventDB").collection("joinedEvents");
+
 
 
         app.get("/", (req, res) => {
@@ -203,6 +204,66 @@ async function run() {
                 res.status(500).send({ message: "Failed to delete event" });
             }
         });
+
+
+
+        // Get all joined events of a user (by email)
+        app.get("/joined-events/:email", async (req, res) => {
+            const userEmail = req.params.email;
+
+            try {
+                // Find all joinedEvents for the user
+                const joinedRecords = await joinedEventsCollection.find({ userEmail }).toArray();
+
+                // Extract eventIds from joined records
+                const eventIds = joinedRecords.map(j => new ObjectId(j.eventId));
+
+                if (eventIds.length === 0) {
+                    return res.send([]); // no joined events
+                }
+
+                // Fetch event details for those eventIds
+                const events = await eventCollection
+                    .find({ _id: { $in: eventIds } })
+                    .toArray();
+
+                res.send(events);
+            } catch (error) {
+                console.error(error);
+                res.status(500).send({ message: "Failed to fetch joined events" });
+            }
+        });
+
+
+
+        // Join an event
+        app.post("/joined-events", async (req, res) => {
+            const { eventId, userEmail } = req.body;
+
+            if (!eventId || !userEmail) {
+                return res.status(400).send({ message: "Missing eventId or userEmail" });
+            }
+
+            try {
+                const existing = await joinedEventsCollection.findOne({ eventId, userEmail });
+
+                if (existing) {
+                    return res.status(409).send({ message: "Already joined" });
+                }
+
+                const result = await joinedEventsCollection.insertOne({ eventId, userEmail });
+
+                if (result.insertedId) {
+                    return res.status(201).send({ message: "Joined successfully" });
+                } else {
+                    return res.status(500).send({ message: "Failed to join event" });
+                }
+            } catch (error) {
+                console.error("Error joining event:", error);
+                res.status(500).send({ message: "Server error" });
+            }
+        });
+
 
         console.log("✅ MongoDB connected & server ready");
     } catch (err) {
