@@ -1,10 +1,10 @@
-const express = require("express");
-const cors = require("cors");
-const { MongoClient, ObjectId } = require("mongodb");
-require("dotenv").config();
-
+const express = require('express');
+const cors = require('cors');
 const app = express();
 const port = process.env.PORT || 5000;
+const { MongoClient, ServerApiVersion } = require('mongodb');
+require('dotenv').config
+
 
 app.use(cors());
 app.use(express.json());
@@ -19,6 +19,10 @@ async function run() {
         const eventCollection = client.db("eventDB").collection("events");
         const joinedEventsCollection = client.db("eventDB").collection("joinedEvents");
 
+
+        app.get("/", (req, res) => {
+            res.send("Local Version");
+        });
         // Get all events or filter by creatorEmail
         app.get("/events", async (req, res) => {
             const { creatorEmail } = req.query;
@@ -26,6 +30,7 @@ async function run() {
             const events = await eventCollection.find(query).toArray();
             res.send(events);
         });
+
 
 
         // Get event by ID
@@ -209,3 +214,5 @@ run();
 app.listen(port, () => {
     console.log(`Server listening on port ${port}`);
 });
+
+
