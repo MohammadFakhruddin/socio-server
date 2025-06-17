@@ -1,13 +1,20 @@
+require('dotenv').config()
 const express = require('express');
 const cors = require('cors');
 const app = express();
+const jwt = require('jsonwebtoken')
+const cookieParser = require('cookie-parser')
 const port = process.env.PORT || 5000;
 const { MongoClient, ServerApiVersion, ObjectId } = require('mongodb');
-require('dotenv').config()
 
 
-app.use(cors());
+
+app.use(cors({
+    origin: ['http://localhost:5173'],
+    credentials: true
+}));
 app.use(express.json());
+app.use(cookieParser())
 
 const uri = `mongodb+srv://${process.env.DB_USER}:${process.env.DB_PASSWORD}@cluster0.6thwqan.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0`;
 const client = new MongoClient(uri);
@@ -19,18 +26,56 @@ async function run() {
         const eventCollection = client.db("eventDB").collection("events");
         const joinedEventsCollection = client.db("eventDB").collection("joinedEvents");
 
+        // jwt token related api
+        app.post('/jwt', (req, res) => {
+            const { email } = req.body;
+            const user = { email }
+            const token = jwt.sign(user, process.env.JWT_ACCESS_SECRET, { expiresIn: '1hr' })
 
+            res.cookie('token', token, {
+                httpOnly: true,
+                secure: false
+
+            })
+
+            res.send({ success: true })
+        })
 
         app.get("/", (req, res) => {
             res.send("Local Version");
         });
         // Get all events or filter by creatorEmail
         app.get("/events", async (req, res) => {
-            const { creatorEmail } = req.query;
-            const query = creatorEmail ? { creatorEmail } : {};
-            const events = await eventCollection.find(query).toArray();
-            res.send(events);
+            const { creatorEmail, eventType, search } = req.query;
+
+            const query = {};
+
+            if (creatorEmail) {
+                query.creatorEmail = creatorEmail;
+            }
+
+            // Apply case-insensitive filter for eventType
+            if (eventType && eventType !== "all") {
+                query.eventType = { $regex: `^${eventType}$`, $options: "i" };
+            }
+
+            // Case-insensitive search in title
+            if (search) {
+                query.title = { $regex: search, $options: "i" };
+            }
+
+            try {
+                const events = await eventCollection.find(query).toArray();
+                res.send(events);
+            } catch (error) {
+                console.error("Error fetching events with filters", error);
+                res.status(500).send({ message: "Failed to fetch events" });
+            }
         });
+
+
+
+
 
 
 
@@ -98,6 +143,8 @@ async function run() {
             res.send(result);
         });
 
+
+
         // Update event by ID (only creator)
         app.put("/events/:id", async (req, res) => {
             const { id } = req.params;
@@ -111,10 +158,12 @@ async function run() {
                 creatorEmail,
             } = req.body;
 
+            // Validate ID format
             if (!ObjectId.isValid(id)) {
                 return res.status(400).send({ message: "Invalid event ID" });
             }
 
+            // Check all required fields
             if (
                 !title ||
                 !description ||
@@ -127,45 +176,57 @@ async function run() {
                 return res.status(400).send({ message: "Missing required fields" });
             }
 
-            const existingEvent = await eventCollection.findOne({
-                _id: new ObjectId(id),
-            });
+            try {
+                const eventCollection = client.db("eventDB").collection("events");
 
-            if (!existingEvent) {
-                return res.status(404).send({ message: "Event not found" });
-            }
+                // Check if event exists
+                const existingEvent = await eventCollection.findOne({ _id: new ObjectId(id) });
 
-            if (existingEvent.creatorEmail !== creatorEmail) {
-                return res
-                    .status(403)
-                    .send({ message: "You are not authorized to update this event" });
-            }
-
-            const eventDate = new Date(date);
-            if (eventDate <= new Date()) {
-                return res.status(400).send({ message: "Date must be in the future" });
-            }
-
-            const updateResult = await eventCollection.updateOne(
-                { _id: new ObjectId(id) },
-                {
-                    $set: {
-                        title,
-                        description,
-                        eventType,
-                        thumbnail,
-                        location,
-                        date,
-                    },
+                if (!existingEvent) {
+                    return res.status(404).send({ message: "Event not found" });
                 }
-            );
 
-            if (updateResult.modifiedCount === 1) {
-                res.send({ message: "Event updated successfully" });
-            } else {
-                res.status(500).send({ message: "Failed to update event" });
+                // Check creator match
+                if (existingEvent.creatorEmail !== creatorEmail) {
+                    return res.status(403).send({ message: "Unauthorized to update this event" });
+                }
+
+                // Check for future date
+                const eventDate = new Date(date);
+                if (eventDate <= new Date()) {
+                    return res.status(400).send({ message: "Date must be in the future" });
+                }
+
+                // Proceed to update
+                const updateResult = await eventCollection.updateOne(
+                    { _id: new ObjectId(id) },
+                    {
+                        $set: {
+                            title,
+                            description,
+                            eventType,
+                            thumbnail,
+                            location,
+                            date,
+                        },
+                    }
+                );
+
+                // Return consistent response
+                res.send({
+                    matchedCount: updateResult.matchedCount,
+                    modifiedCount: updateResult.modifiedCount,
+                    message:
+                        updateResult.modifiedCount > 0
+                            ? "Event updated successfully"
+                            : "No changes were made",
+                });
+            } catch (error) {
+                console.error("Update error:", error);
+                res.status(500).send({ message: "Internal server error" });
             }
         });
+
 
         // Delete event by ID (only creator)
         app.delete("/events/:id", async (req, res) => {
@@ -206,33 +267,33 @@ async function run() {
         });
 
 
-
-        // Get all joined events of a user (by email)
+        // Get joined events by user email
         app.get("/joined-events/:email", async (req, res) => {
-            const userEmail = req.params.email;
+            const { email } = req.params;
+            console.log('inside application', req.cookies);
 
             try {
-                // Find all joinedEvents for the user
-                const joinedRecords = await joinedEventsCollection.find({ userEmail }).toArray();
+                const joined = await joinedEventsCollection.find({ userEmail: email }).toArray();
 
-                // Extract eventIds from joined records
-                const eventIds = joinedRecords.map(j => new ObjectId(j.eventId));
+                const eventIds = joined.map(j => new ObjectId(j.eventId));
 
-                if (eventIds.length === 0) {
-                    return res.send([]); // no joined events
+                if (!eventIds.length) {
+                    return res.send([]);
                 }
 
-                // Fetch event details for those eventIds
                 const events = await eventCollection
                     .find({ _id: { $in: eventIds } })
+                    .sort({ date: 1 })
                     .toArray();
 
                 res.send(events);
             } catch (error) {
-                console.error(error);
-                res.status(500).send({ message: "Failed to fetch joined events" });
+                console.error("Failed to fetch joined events:", error);
+                res.status(500).send({ message: "Server error" });
             }
         });
+
+
 
 
 
