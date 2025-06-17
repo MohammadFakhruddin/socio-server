@@ -10,7 +10,7 @@ const { MongoClient, ServerApiVersion, ObjectId } = require('mongodb');
 
 
 app.use(cors({
-    origin: ['http://localhost:5173'],
+    origin: ['https://socio-7ccb1.web.app'],
     credentials: true
 }));
 app.use(express.json());
@@ -21,7 +21,7 @@ const client = new MongoClient(uri);
 
 async function run() {
     try {
-        await client.connect();
+        // await client.connect();
 
         const eventCollection = client.db("eventDB").collection("events");
         const joinedEventsCollection = client.db("eventDB").collection("joinedEvents");
@@ -326,7 +326,7 @@ async function run() {
         });
 
 
-        console.log("✅ MongoDB connected & server ready");
+        // console.log("✅ MongoDB connected & server ready");
     } catch (err) {
         console.error(err);
     }
