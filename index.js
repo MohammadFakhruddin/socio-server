@@ -25,6 +25,7 @@ async function run() {
 
         const eventCollection = client.db("eventDB").collection("events");
         const joinedEventsCollection = client.db("eventDB").collection("joinedEvents");
+        const reviewCollection = client.db('eventDB').collection('reviews')
 
         // jwt token related api
         app.post('/jwt', (req, res) => {
@@ -324,6 +325,16 @@ async function run() {
                 res.status(500).send({ message: "Server error" });
             }
         });
+
+        app.get('/reviews', async (req, res) => {
+            try {
+                const reviews = await reviewCollection.find().toArray();
+                res.json(reviews);
+            } catch (error) {
+                res.status(500).json({ message: error.message });
+            }
+        });
+
 
 
         // console.log("✅ MongoDB connected & server ready");
